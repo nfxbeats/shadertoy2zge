@@ -1,6 +1,6 @@
 // Update these values together when releasing a new converter version.
 const CONVERTER_RELEASE = Object.freeze({
-    version: '2.4.0',
+    version: '2.4.1',
     date: '2026-11-13',
 });
 

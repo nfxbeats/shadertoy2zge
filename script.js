@@ -175,6 +175,35 @@ function displayNotification(message, type = 'info') { // type can be 'info', 'w
 }
 
 
+const pasteCodeButton = document.getElementById('pasteCodeButton');
+if (pasteCodeButton) {
+    pasteCodeButton.addEventListener('click', async function() {
+        if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+            displayNotification('Clipboard access is unavailable. Click the code editor and press Ctrl+V (Cmd+V on Mac) to paste manually.', 'error');
+            return;
+        }
+
+        pasteCodeButton.disabled = true;
+        try {
+            const code = await navigator.clipboard.readText();
+            if (!code.trim()) {
+                displayNotification('The clipboard contains no code. Copy your shader and try again.', 'warning');
+                return;
+            }
+            inputCodeElement.value = code;
+            inputCodeElement.dispatchEvent(new Event('input', { bubbles: true }));
+            inputCodeElement.focus();
+            inputCodeElement.setSelectionRange(0, 0);
+            inputCodeElement.scrollTop = 0;
+            inputCodeElement.scrollLeft = 0;
+        } catch (error) {
+            displayNotification('Could not read the clipboard. Allow clipboard access in your browser, or select all code in the editor and paste manually.', 'error');
+        } finally {
+            pasteCodeButton.disabled = false;
+        }
+    });
+}
+
 document.getElementById('convertButton').addEventListener('click', async function() {
     // Clear previous notifications
     const notification = document.getElementById('notification');
