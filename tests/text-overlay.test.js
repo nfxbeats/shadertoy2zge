@@ -73,6 +73,7 @@ assert.equal(shaderPosition.options.position, 'shader');
 assert.deepEqual(parameterLabels(shaderPosition.options), parameterLabels(scenePosition.options));
 assert.deepEqual(parameterDefaults(shaderPosition.options), parameterDefaults(scenePosition.options));
 const shaderXml = buildTextOverlayXML(shaderPosition.options, 14);
+assert.doesNotMatch(shaderXml.targetRenderChild, /textAtlasViewportRatio|App\.ViewportRatio/);
 assert.match(shaderXml.targetRenderChild, /float textX=0\.5\*App\.ViewportWidth/);
 assert.match(shaderXml.targetRenderChild, /float textY=0\.5\*App\.ViewportHeight/);
 assert.doesNotMatch(shaderXml.targetRenderChild, /Parameters\[undefined\]/);
@@ -199,6 +200,9 @@ function checkInstanceOrder(order) {
     activeContext = contexts[1];
     vm.runInContext(updateExpression, instances[0]);
     assert.equal(replacement.fonts.get('Alternate.ttf'), instances[0].TextOverlayFontId);
+    instances[0].UserTextArray[0] = '{1}Ordinary text={4}stays literal';
+    vm.runInContext(updateExpression, instances[0]);
+    assert.equal(instances[0].TextOverlayText, '{1}Ordinary text={4}stays literal');
 }
 checkInstanceOrder([0, 1, 0, 1]);
 checkInstanceOrder([1, 0, 1, 0]);

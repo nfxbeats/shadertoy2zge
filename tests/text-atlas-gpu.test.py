@@ -11,7 +11,9 @@ import moderngl
 ROOT = Path(__file__).resolve().parent.parent
 outputs = json.loads(subprocess.check_output(['node', '-e', r"""
 const {convert}=require('./tests/text-atlas.test.js');
-(async()=>{const out=[];for(const t of ['basic','basic_120','basic_130'])out.push((await convert(t)).xml);
+const fs=require('fs');
+const source=fs.readFileSync('samples/structured-ticker.txt','utf8').replace('void mainImage','float TextFieldPalette(float entry, float field) { return 0.0; }\nvoid mainImage');
+(async()=>{const out=[];for(const t of ['basic','basic_120','basic_130'])out.push((await convert(t,source)).xml);
 process.stdout.write(JSON.stringify(out));})().catch(e=>{console.error(e);process.exitCode=1;});
 """], cwd=ROOT, text=True))
 ctx = moderngl.create_standalone_context(require=210)
@@ -77,6 +79,38 @@ void main(){gl_FragColor=TextField(probeUV,probeEntry,probeField);}
     assert list(lookup(0, 0)) == [0, 0, 0, 0]
     vao.release()
     probe.release()
+
+    palette = ctx.program(vertex_shader=vertex, fragment_shader=prefix + '''
+uniform float probeEntry; uniform float probeField;
+void main(){gl_FragColor=vec4(TextFieldPalette(probeEntry,probeField),0,0,1);}
+''')
+    palette_vao = ctx.vertex_array(palette, [(vertices, '2f', 'position')])
+    palette['textAtlasInfo'].value = (16, 0)
+    for group in range(4):
+        palette[f'textAtlasCounts{group}'].value = (4, 4, 4, 4)
+        palette[f'textAtlasPalette{group}'].value = tuple(
+            sum(((entry * 4 + field) % 5) * 8 ** field for field in range(4))
+            for entry in range(group * 4, group * 4 + 4))
+
+    def palette_lookup(entry, field):
+        palette['probeEntry'].value = entry
+        palette['probeField'].value = field
+        palette_vao.render(moderngl.TRIANGLE_STRIP)
+        return array.array('f', target.read())[0]
+
+    for entry in range(16):
+        for field in range(4):
+            expected = (entry * 4 + field) % 5
+            assert palette_lookup(entry, field) == expected
+            assert palette_lookup(entry + .9, field + .9) == expected, 'indices floor consistently'
+    for entry, field in [(-1, 0), (16, 0), (0, -1), (0, 4)]:
+        assert palette_lookup(entry, field) == 0
+    palette['textAtlasCounts0'].value = (1, 4, 4, 4)
+    assert palette_lookup(0, 1) == 0, 'missing field defaults to Font Hue'
+    palette['textAtlasInfo'].value = (0, 1)
+    assert palette_lookup(1, 1) == 0, 'invalid data set returns no palette'
+    palette_vao.release()
+    palette.release()
 
     program = ctx.program(vertex_shader=vertex, fragment_shader=fragment)
     vao = ctx.vertex_array(program, [(vertices, '2f', 'position')])
