@@ -62,7 +62,13 @@
 
     function resolveIChannelMappings(source, textOverlayApi) {
         const result = parseIChannelMappings(source);
-        let textOverlay = textOverlayApi.parseTextOverlay(directiveSource(source));
+        let textOverlay;
+        try {
+            textOverlay = textOverlayApi.parseTextOverlay(directiveSource(source));
+        } catch (error) {
+            result.errors.push(error.message);
+            return { ...result, textOverlay: null };
+        }
         const textChannels = [...result.assignments].filter(([, value]) => value === 'text_overlay').map(([channel]) => channel);
         if (!textOverlay && textChannels.length === 1) {
             textOverlay = textOverlayApi.parseTextOverlay(`// ZGETextOverlay: output=iChannel${textChannels[0]}`);

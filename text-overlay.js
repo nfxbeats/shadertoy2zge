@@ -13,6 +13,9 @@
         output: 'ichannel3',
         overlay: false,
         position: 'scene',
+        layout: 'text',
+        entries: '~',
+        fields: '=',
     });
 
     const BASE_PARAMS = [
@@ -35,6 +38,7 @@
             ? BASE_PARAMS.filter(([, key]) => key !== 'textValue')
             : BASE_PARAMS;
         if (config && ['scene', 'shader'].includes(config.position)) params = params.filter(([, key]) => key !== 'x' && key !== 'y');
+        if (config && config.layout === 'atlas') params = params.filter(([, key]) => !['textValue', 'rowwidth', 'showGuides', 'halign', 'x', 'y'].includes(key));
         return params;
     }
 
@@ -89,6 +93,17 @@
         }
         options.font = clamp01(options.font, 0);
         options.format = String(options.format);
+        options.layout = String(options.layout).toLowerCase();
+        if (!['text', 'atlas'].includes(options.layout)) throw new Error('ZGETextOverlay layout must be text or atlas.');
+        if (options.layout === 'atlas') {
+            if (!/^ichannel[0-3]$/.test(options.output) || options.overlay) throw new Error('Text atlas requires a channel output and overlay=false.');
+            if (options.value !== 'none' || options.format !== '{line}') throw new Error('Text atlas requires value=none and format="{line}".');
+            if (![options.entries, options.fields].every(value => typeof value === 'string' && /^[!-~]$/.test(value)) || options.entries === options.fields) {
+                throw new Error('Text atlas requires two different single printable ASCII delimiters.');
+            }
+            // The shader owns placement; atlas cells are independent source images.
+            options.position = 'shader';
+        }
         return { options, warnings };
     }
 
@@ -118,6 +133,116 @@
         }).join(' + ');
     }
 
+    // Fixed version-1 atlas: 16 entries, four fields, 4 columns by 16 rows.
+    // Counts are ordinary uniforms, never user parameters or extra textures.
+    function atlasRuntime(config) {
+        return `string[64] TextAtlasCells; int[16] TextAtlasCounts;
+string TextAtlasPrevious=""; int TextAtlasParsed=0;
+string textAtlasTrim(string s) {
+    int a=0; int b=length(s);
+    while(a<b) { int c=ord(subStr(s,a,1)); if(c!=32 && c!=9 && c!=10 && c!=13)break; a++; }
+    while(b>a) { int c=ord(subStr(s,b-1,1)); if(c!=32 && c!=9 && c!=10 && c!=13)break; b--; }
+    if(b==a)return ""; return subStr(s,a,b-a);
+}
+void textAtlasParse(string source) {
+    if(TextAtlasParsed==1 && source==TextAtlasPrevious)return;
+    TextAtlasParsed=1; TextAtlasPrevious=source;
+    for(int j=0;j<64;j++)TextAtlasCells[j]="";
+    for(int j=0;j<16;j++)TextAtlasCounts[j]=0;
+    int entry=0; int field=0; int count=0; int overflow=0; string token="";
+    if(length(textAtlasTrim(source))>0) {
+        int total=length(source);
+        for(int i=0;i<=total;i++) {
+            string c=""; if(i<total)c=subStr(source,i,1);
+            if(i==total || c=="${zgeString(config.entries)}" || c=="${zgeString(config.fields)}") {
+                if(entry<16 && field<4)TextAtlasCells[entry*4+field]=textAtlasTrim(token);
+                else overflow=1;
+                token=""; field++;
+                if(i==total || c=="${zgeString(config.entries)}") {
+                    if(entry<16)TextAtlasCounts[entry]=field;
+                    entry++; count=entry; field=0;
+                }
+            } else token=token+c;
+        }
+    }
+    if(overflow==1)count=0;
+    TextAtlasInfo=vector2(count,overflow);
+${[0, 1, 2, 3].map(group => `    TextAtlasCounts${group}=vector4(${[0, 1, 2, 3].map(i => `TextAtlasCounts[${group * 4 + i}]`).join(',')});`).join('\n')}
+}`;
+    }
+
+    function atlasDraw(sizeParameter) {
+        return `if(TextOverlayContext!=null && TextOverlayFontId>=0){
+nvg_SetContext(TextOverlayContext); nvg_SetViewport(TextOverlayContext); nvg_BeginFrame();
+nvg_FontFaceId(TextOverlayFontId); nvg_TextAlign(NVG_ALIGN_CENTER|NVG_ALIGN_TOP);
+nvg_FillColor(TextOverlayColor.R,TextOverlayColor.G,TextOverlayColor.B,1);
+for(int entry=0;entry<TextAtlasInfo.X;entry++)for(int field=0;field<TextAtlasCounts[entry];field++){
+    string cell=TextAtlasCells[entry*4+field];
+    if(length(cell)>0){
+        float cellX=(entry%4)*512; float cellY=((entry/4)*4+field)*64;
+        nvg_Save(); nvg_Scissor(cellX+2,cellY+2,508,60);
+        float fontSize=Parameters[${sizeParameter}]*Parameters[${sizeParameter}]*1024;
+        nvg_FontSize(fontSize);
+        vec4 bounds=vector4(0,0,0,0); nvg_TextBounds(0,0,cell,null,bounds.X);
+        float w=bounds.Z-bounds.X; float h=bounds.W-bounds.Y;
+        float sx=508/(w+0.001); float sy=60/(h+0.001);
+        float scale=sx<sy?sx:sy; if(scale>1)scale=1;
+        nvg_Translate(cellX+256,cellY+32); nvg_Scale(scale,scale);
+        nvg_Text(-(bounds.X+bounds.Z)*0.5,-(bounds.Y+bounds.W)*0.5,cell,null);
+        nvg_Restore();
+    }
+}
+nvg_EndFrame();}`;
+    }
+
+    function injectAtlas(xml, config) {
+        const definitions = [
+            ['float', 'TextEntryCount', '', 'return 0.0;', 'return textAtlasInfo.x;'],
+            ['float', 'TextDataOverflow', '', 'return 0.0;', 'return textAtlasInfo.y;'],
+            ['float', 'TextFieldCount', 'float entry', 'return 0.0;', `
+    float e=floor(entry);
+    if(e<0.0 || e>=textAtlasInfo.x)return 0.0;
+    vec4 counts=textAtlasCounts0;
+    if(e>=12.0)counts=textAtlasCounts3;
+    else if(e>=8.0)counts=textAtlasCounts2;
+    else if(e>=4.0)counts=textAtlasCounts1;
+    float c=mod(e,4.0);
+    if(c<1.0)return counts.x;
+    if(c<2.0)return counts.y;
+    if(c<3.0)return counts.z;
+    return counts.w;`],
+            ['vec4', 'TextField', 'vec2 uv, float entry, float field', 'return vec4(0.0);', `
+    float e=floor(entry); float f=floor(field);
+    if(e<0.0 || e>=TextEntryCount() || f<0.0 || f>=TextFieldCount(e))return vec4(0.0);
+    if(uv.x<0.0 || uv.x>1.0 || uv.y<0.0 || uv.y>1.0)return vec4(0.0);
+    vec2 pixel=vec2(mod(e,4.0)*512.0, (floor(e/4.0)*4.0+f)*64.0);
+    pixel+=vec2(2.5)+uv*vec2(507.0,59.0);
+    return texture2D(iChannel${outputChannel(config)},vec2(pixel.x/2048.0,1.0-pixel.y/1024.0));`],
+        ];
+        let converted = false;
+        xml = xml.replace(/<Shader Name="MainShader"[^>]*>[\s\S]*?<\/Shader>/, shader => {
+            shader = shader.replace(/(<FragmentShaderSource>\s*<!\[CDATA\[)([\s\S]*?)(\]\]>\s*<\/FragmentShaderSource>)/, (whole, start, code, end) => {
+                const mask = source => source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, c => c.replace(/[^\r\n]/g, ' '));
+                if (/\btextAtlas(?:Info|Counts[0-3])\b/.test(mask(code))) throw new Error('textAtlasInfo and textAtlasCounts0..3 are reserved for the converter.');
+                for (const [type, name, args, fallback, body] of definitions) {
+                    const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+                    const pattern = new RegExp(`\\b${type}\\s+${name}\\s*\\(\\s*${escape(args)}\\s*\\)\\s*\\{\\s*${escape(fallback)}\\s*\\}`, 'g');
+                    const matches = [...mask(code).matchAll(pattern)];
+                    if (matches.length !== 1) throw new Error(`Text atlas requires exactly one documented ${name}() fallback; see TEXT-OVERLAY.md.`);
+                    const match = matches[0];
+                    const uniforms = name === 'TextEntryCount' ? 'uniform vec2 textAtlasInfo;\nuniform vec4 textAtlasCounts0, textAtlasCounts1, textAtlasCounts2, textAtlasCounts3;\n' : '';
+                    code = code.slice(0, match.index) + `${uniforms}${type} ${name}(${args}) {${body}\n}` + code.slice(match.index + match[0].length);
+                }
+                converted = true;
+                return start + code + end;
+            });
+            const variables = [['Info', 6], ...[0, 1, 2, 3].map(i => [`Counts${i}`, 8])];
+            return shader.replace('</UniformVariables>', variables.map(([suffix]) => `<ShaderVariable VariableName="textAtlas${suffix}" VariableRef="TextAtlas${suffix}"/>`).join('') + '</UniformVariables>');
+        });
+        if (!converted) throw new Error('Text atlas requires a MainShader fragment source.');
+        return xml.replace('</Content>', '<Variable Name="TextAtlasInfo" Type="6"/>' + [0, 1, 2, 3].map(i => `<Variable Name="TextAtlasCounts${i}" Type="8"/>`).join('') + '</Content>');
+    }
+
     function buildTextOverlayXML(config, parameterStart) {
         const params = paramsForConfig(config);
         const p = Object.fromEntries(params.map(([, key], index) => [key, parameterStart + index]));
@@ -129,12 +254,13 @@
         // Shader positioning keeps rasterization fixed so scene transforms cannot crop the source.
         const textX = config.position === 'shader' ? '0.5' : `Parameters[${xParam}]`;
         const textY = config.position === 'shader' ? '0.5' : `Parameters[${yParam}]`;
-        const packing = config.position === 'shader';
+        const atlas = config.layout === 'atlas';
+        const packing = config.position === 'shader' && !atlas;
         const fitText = packing ? `vec4 textBounds=vector4(0,0,0,0);if(textRowWidth>=0)nvg_TextBoxBounds(textBoxX,0,textRowWidth,TextOverlayText,null,textBounds.X);else nvg_TextBounds(0,0,TextOverlayText,null,textBounds.X);float textCenterX=(textBounds.X+textBounds.Z)*0.5;float textCenterY=(textBounds.Y+textBounds.W)*0.5;float textWidth=textBounds.Z-textBounds.X;float textHeight=textBounds.W-textBounds.Y;float textPadding=App.ViewportHeight*0.1+2;float textPackX=App.ViewportWidth/(textWidth+2*textPadding);float textPackY=App.ViewportHeight/(textHeight+2*textPadding);float textPack=textPackX<textPackY?textPackX:textPackY;if(textPack>1)textPack=1;TextOverlayPacking=vector2(textPack,textCenterX/App.ViewportWidth);textX-=textCenterX*textPack;textY-=textCenterY*textPack;` : '';
         const scaleText = packing ? 'nvg_Scale(TextOverlayPacking.X,TextOverlayPacking.X);' : '';
         const guideTop = packing ? '-textY/TextOverlayPacking.X' : '-textY';
         const guideBottom = packing ? '(App.ViewportHeight-textY)/TextOverlayPacking.X' : 'App.ViewportHeight-textY';
-        const drawText = `if(TextOverlayContext!=null && TextOverlayFontId>=0){nvg_SetContext(TextOverlayContext);nvg_SetViewport(TextOverlayContext);nvg_BeginFrame();nvg_FontFaceId(TextOverlayFontId);nvg_FontSize(Parameters[${p.size}]*Parameters[${p.size}]*App.ViewportHeight);int textHAlign=textOverlayMinInt(2,textOverlayMaxInt(0,round(Parameters[${p.halign}]*3)));int textAlign=textHAlign==0?NVG_ALIGN_RIGHT:(textHAlign==1?NVG_ALIGN_CENTER:NVG_ALIGN_LEFT);nvg_TextAlign(textAlign|NVG_ALIGN_TOP);nvg_FillColor(TextOverlayColor.R,TextOverlayColor.G,TextOverlayColor.B,1);float textX=${textX}*App.ViewportWidth;float textY=${textY}*App.ViewportHeight;float textRowWidth=Parameters[${p.rowwidth}]==1?-1:Parameters[${p.rowwidth}]*App.ViewportWidth;float textBoxX=textHAlign==0?-textRowWidth:(textHAlign==1?-textRowWidth*0.5:0);${fitText}nvg_Translate(textX,textY);${scaleText}if(textRowWidth>=0)nvg_TextBox(textBoxX,0,textRowWidth,TextOverlayText,null);else nvg_Text(0,0,TextOverlayText,null);if(Parameters[${p.showGuides}]>0.5 && textRowWidth>=0){nvg_BeginPath();nvg_MoveTo(textBoxX,${guideTop});nvg_LineTo(textBoxX,${guideBottom});nvg_MoveTo(textBoxX+textRowWidth,${guideTop});nvg_LineTo(textBoxX+textRowWidth,${guideBottom});nvg_StrokeColor(0.2,0.5,1,0.85);nvg_StrokeWidth(2);nvg_Stroke();}nvg_EndFrame();}`;
+        const drawText = atlas ? atlasDraw(p.size) : `if(TextOverlayContext!=null && TextOverlayFontId>=0){nvg_SetContext(TextOverlayContext);nvg_SetViewport(TextOverlayContext);nvg_BeginFrame();nvg_FontFaceId(TextOverlayFontId);nvg_FontSize(Parameters[${p.size}]*Parameters[${p.size}]*App.ViewportHeight);int textHAlign=textOverlayMinInt(2,textOverlayMaxInt(0,round(Parameters[${p.halign}]*3)));int textAlign=textHAlign==0?NVG_ALIGN_RIGHT:(textHAlign==1?NVG_ALIGN_CENTER:NVG_ALIGN_LEFT);nvg_TextAlign(textAlign|NVG_ALIGN_TOP);nvg_FillColor(TextOverlayColor.R,TextOverlayColor.G,TextOverlayColor.B,1);float textX=${textX}*App.ViewportWidth;float textY=${textY}*App.ViewportHeight;float textRowWidth=Parameters[${p.rowwidth}]==1?-1:Parameters[${p.rowwidth}]*App.ViewportWidth;float textBoxX=textHAlign==0?-textRowWidth:(textHAlign==1?-textRowWidth*0.5:0);${fitText}nvg_Translate(textX,textY);${scaleText}if(textRowWidth>=0)nvg_TextBox(textBoxX,0,textRowWidth,TextOverlayText,null);else nvg_Text(0,0,TextOverlayText,null);if(Parameters[${p.showGuides}]>0.5 && textRowWidth>=0){nvg_BeginPath();nvg_MoveTo(textBoxX,${guideTop});nvg_LineTo(textBoxX,${guideBottom});nvg_MoveTo(textBoxX+textRowWidth,${guideTop});nvg_LineTo(textBoxX+textRowWidth,${guideBottom});nvg_StrokeColor(0.2,0.5,1,0.85);nvg_StrokeWidth(2);nvg_Stroke();}nvg_EndFrame();}`;
         const onLoaded = `  <OnLoaded>
     <ZExternalLibrary Comment="Text overlay vector graphics" ModuleName="ZgeNano" CallingConvention="1"><Source><![CDATA[
 const int NVG_STENCIL_STROKES=2, NVG_ALIGN_LEFT=1, NVG_ALIGN_CENTER=2, NVG_ALIGN_RIGHT=4, NVG_ALIGN_TOP=8;
@@ -143,7 +269,8 @@ int nvg_SetViewport(xptr context) {} void nvg_BeginFrame() {} void nvg_EndFrame(
 int nvg_CreateFontMem(string name,xptr data,int ndata,int freeData) {} int nvg_FindFont(string name) {}
 void nvg_FontSize(float size) {} void nvg_TextAlign(int align) {} void nvg_FontFaceId(int font) {}
 void nvg_Translate(float x,float y) {}
-${packing ? `void nvg_Scale(float x,float y) {}
+${packing || atlas ? `void nvg_Save() {} void nvg_Restore() {} void nvg_Scissor(float x,float y,float w,float h) {}
+void nvg_Scale(float x,float y) {}
 float nvg_TextBounds(float x,float y,string str,string end,ref float bounds) {}
 void nvg_TextBoxBounds(float x,float y,float breakRowWidth,string str,string end,ref float bounds) {}` : ''}
 void nvg_BeginPath() {} void nvg_MoveTo(float x,float y) {} void nvg_LineTo(float x,float y) {}
@@ -168,6 +295,7 @@ int textOverlayMaxInt(int a,int b) { return a>b?a:b; }
 float textOverlayHue(float p,float q,float t) { if(t<0)t+=1; if(t>1)t-=1; if(t<0.166667)return p+(q-p)*6*t; if(t<0.5)return q; if(t<0.666667)return p+(q-p)*(0.666667-t)*6; return p; }
 void textOverlayHsl(float h,float s,float l,ref vec4 c) { float q=l<0.5?l*(1+s):l+s-l*s; float p=2*l-q; if(s==0){c.R=l;c.G=l;c.B=l;}else{c.R=textOverlayHue(p,q,h+0.333333);c.G=textOverlayHue(p,q,h);c.B=textOverlayHue(p,q,h-0.333333);} c.A=1; }
 string textOverlayFormatValue(float value,int decimals) { int scale=1;for(int i=0;i<decimals;i++)scale*=10;int scaled=round(value*scale);int whole=scaled/scale;if(decimals==0)return intToStr(whole);int fraction=abs(scaled%scale);string tail=intToStr(fraction);while(length(tail)<decimals)tail="0"+tail;return intToStr(whole)+"."+tail; }
+${atlas ? atlasRuntime(config) : ''}
 ]]></Source></ZLibrary>
     <ZExpression Comment="Initialize text overlay"><Expression><![CDATA[
 textOverlayInitNanoVG();
@@ -185,6 +313,7 @@ ${mode === 1 ? `TextOverlayValue=Parameters[${p.textValue}]*1000;` : ''}
 if(${mode}==2) TextOverlayValue+=App.DeltaTime;
 if(${mode}==3) { TextOverlayRandomClock+=App.DeltaTime; if(TextOverlayRandomClock>=1){TextOverlayRandomClock=0;TextOverlayValue=random(0,1000);} }
 TextOverlayText=${formatted};
+${atlas ? 'textAtlasParse(TextOverlayLine);' : ''}
 int textOverlayFontCount=TextOverlayFontFiles.SizeDim1;
 if(TextOverlayContext!=null && textOverlayFontCount>0) { nvg_SetContext(TextOverlayContext);int nextFont=textOverlayMinInt(textOverlayFontCount-1,textOverlayMaxInt(0,round(Parameters[${p.font}]*1000))); if(nextFont!=TextOverlayCurrentFont){TextOverlayCurrentFont=nextFont;string fn=TextOverlayFontFiles[nextFont];TextOverlayFontId=nvg_FindFont(fn);if(TextOverlayFontId<0){xptr mem;int bytes;ZgeVizFontGetContent(TextOverlayFontDir+fn,mem,bytes);TextOverlayFontId=nvg_CreateFontMem(fn,mem,bytes,0);}} }
 textOverlayHsl(Parameters[${p.hue}],Parameters[${p.saturation}],Parameters[${p.lightness}],TextOverlayColor);
@@ -202,7 +331,8 @@ ${drawText}
     }
 
     function injectTextOverlayXML(xml, config, parameterStart) {
-        if (config.position === 'shader') {
+        if (config.layout === 'atlas') xml = injectAtlas(xml, config);
+        else if (config.position === 'shader') {
             if (outputChannel(config) === null) throw new Error('ZGETextOverlay position=shader requires a channel output.');
             // The portable fallback is identity; ZGE supplies the source packing at render time.
             const fallback = /\bvec2\s+TextOverlayUV\s*\(\s*vec2\s+(\w+)\s*\)\s*\{\s*return\s+\1\s*;\s*\}/;
@@ -221,7 +351,7 @@ ${drawText}
         if (blocks.overlayRenderChild) xml = xml.replace('</OnRender>', `${blocks.overlayRenderChild}  </OnRender>`);
         xml = xml.replace('<Content>', `${blocks.onClose}  <Content>`);
         if (outputChannel(config) !== null) {
-            xml = xml.replace('</Content>', '    <RenderTarget Name="TextOverlayRenderTarget" Width="0" Height="0" ClearBeforeUse="255" ClearColor="0 0 0 0"/>\n  </Content>');
+            xml = xml.replace('</Content>', `    <RenderTarget Name="TextOverlayRenderTarget" Width="0" Height="0"${config.layout === 'atlas' ? ' CustomWidth="2048" CustomHeight="1024" AutoPowerOfTwo="0" UseMultiSample="0"' : ''} ClearBeforeUse="255" ClearColor="0 0 0 0"/>\n  </Content>`);
         }
         return xml;
     }

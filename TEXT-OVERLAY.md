@@ -1,5 +1,7 @@
 # Text overlays
 
+For delimiter-separated entries with independently placed lines, use the opt-in [structured text atlas](TEXT-ATLAS.md). It parses `NAME=VALUE=CHANGE ~ NAME=VALUE=CHANGE` and exposes field sampling helpers to GLSL. Ordinary overlays below retain their existing behavior.
+
 Add this comment to use the default text-render configuration:
 
 ```glsl
