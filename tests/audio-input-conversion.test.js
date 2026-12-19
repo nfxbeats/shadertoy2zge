@@ -31,6 +31,8 @@ function converter() {
         TextOverlay: require('../text-overlay.js'), IChannelMapping: require('../ichannel-mapping.js'),
         VisualBuffers: require('../visual-buffers.js'),
         Tempo: require('../tempo.js'),
+        MidiInput: require('../midi-input.js'),
+        EffectHelp: require('../effect-help.js'),
         pako: require('../pako.min.js'), console,
         setTimeout() { return 1; }, clearTimeout() {},
         fetch: async filename => ({ ok: true, text: async () => fs.readFileSync(path.join(__dirname, '..', filename), 'utf8').replace(/\r\n/g, '\n') }),

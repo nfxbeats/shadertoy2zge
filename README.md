@@ -18,6 +18,8 @@ There is an [Online Converter](https://nfxbeats.github.io/shadertoy2zge/) that i
 - Enables access to Image Src drop-down texture.
 - Enables access to audio spectrum FFT data for audio reactive shaders
 - Supports host tempo synchronization through `TempoBeats()` and `// ZGETempo`. See [TEMPO.md](TEMPO.md) for the AI creator contract and ShaderToy fallback.
+- Supports polyphonic MIDI note velocity and sustain through `MidiNoteVelocity()` and `// ZGEMidi`. Single-channel mode adds a MIDI Channel dropdown; opt-in `channels=1,2` receives independent channels together for different colors or behavior. See [MIDI.md](MIDI.md) for the shader AI contract and piano keyboard sample.
+- Supports opt-in beat-timestamped MIDI history through `history=16` and `MidiNoteHistory(note, beatsAgo)`, allowing single-pass falling notes to continue after release without image feedback. See [MIDI.md](MIDI.md) and the local `samples/fallingnotes.txt` example.
 - Supports structured text tickers with `layout=atlas`: `~` separates entries and `=` separates independently sampled lines. Optional leading `{1}`..`{4}` tags select per-field shader palette slots through `TextFieldPalette()`. See [TEXT-ATLAS.md](TEXT-ATLAS.md) for the sample, AI contract and limits.
 - Supports independent audio buffer modes `0..5`, including full FFT spectrum history for scrolling spectrograms. See [AUDIO.md](AUDIO.md) for every mode, required controls, and history configuration.
 - Supports ZGEContainer visual feedback passes, including the Acrylic clock sample. The initial implementation accepts buffer-to-buffer inputs; see [VISUAL-BUFFERS.md](VISUAL-BUFFERS.md) for supported metadata, storage and limitations.
@@ -49,6 +51,7 @@ The converter extracts metadata from special comment lines in your shader code:
 - **`// Title: [name]`** - Sets the project title (used in download filename)
 - **`// Author: [name]`** - Sets the project author (stored in ZGE project metadata and use for credit on the Export dialog.)
 - **`// Comment: [text]`** - Adds a comment to the shader component in ZGE MainShader (not visible, just stored)
+- **`/* ZGEHelp: ... */`** - Adds multiline effect help to the root application, shown by Visualizer's **Show help for this effect** command. See [EFFECT-HELP.md](EFFECT-HELP.md).
 - **`// ZGEdelta`** - Adds a Speed slider that controls animation speed
 - **`// ZGETextOverlay`** - Adds a configurable NanoVG text overlay with font, HSL color, text, size, and position controls. See [TEXT-OVERLAY.md](TEXT-OVERLAY.md).
 - **`// iChannelN: Feedback`** - Assigns `iChannelN` to the ZGE feedback texture.
@@ -143,7 +146,34 @@ float ZGEShape = 0.0; // @list: "Triangle", "Square", "Circle" @separator
 
 The `@separator` tag is added to the variable declaration so that ZGE adds a separator prior to the parameter. Boolean parameters automatically receive the `@checkbox` tag.
 
-The converter also supports `@list` with quote-enclosed, comma-separated values:
+For new named-choice controls, prefer `@list1000` with quote-enclosed,
+comma-separated values:
+
+```glsl
+float ZGEShape = 0.001; // @list1000: "Triangle", "Square", "Circle" @separator
+```
+
+The choices use fixed values `0.000`, `0.001`, and `0.002`. The second choice
+is selected by the default above. Decode inside the shader with:
+
+```glsl
+int listIndex1000(float value, int itemCount) {
+    if (itemCount <= 1) return 0;
+    float idx = floor(clamp(value, 0.0, 1.0) * 1000.0 + 0.5);
+    return int(clamp(idx, 0.0, float(itemCount - 1)));
+}
+```
+
+Append new items and update the decoding item count to keep existing indices
+stable. Reordering items can still break automation. Put the list directive
+before `@separator`; use decimal default literals and no custom range mapping.
+The converter preserves the declared tag, labels and normalized value, and
+does not rewrite the shader's index-decoding logic. Widget styling and step
+buttons are controlled by Visualizer.
+
+Existing `@list` controls remain supported with their original encoding.
+Do not migrate them by changing only the tag; defaults, decoding, and saved
+automation also need to be considered. For example:
 
 ```glsl
 float ZGEShape = 0.0; // @list: "Triangle", "Square", "Circle"

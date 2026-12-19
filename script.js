@@ -106,7 +106,11 @@ populateTemplateSelector();
 
 // Function to show/hide iChannel config rows based on input code
 function updateIChannelVisibility() {
-    const code = inputCodeElement.value;
+    let code = inputCodeElement.value;
+    if (typeof EffectHelp !== 'undefined') {
+        try { code = EffectHelp.extract(code).source; }
+        catch (_) { code = ''; } // The Convert action reports malformed help blocks.
+    }
     const isVisualContainer = /^\s*\/\/\s*ZGEContainer\b/m.test(code);
     const channelConfig = IChannelMapping.resolveIChannelMappings(code, TextOverlay);
     const overlayConfig = channelConfig.textOverlay;
@@ -214,8 +218,15 @@ document.getElementById('convertButton').addEventListener('click', async functio
     }
 
     let visualContainer = null;
+    let sourceWithoutHelp = inputCodeElement.value;
+    let effectHelp = null;
     try {
-        if (typeof VisualBuffers !== 'undefined') visualContainer = VisualBuffers.parse(inputCodeElement.value);
+        if (typeof EffectHelp !== 'undefined') {
+            const extracted = EffectHelp.extract(sourceWithoutHelp);
+            sourceWithoutHelp = extracted.source;
+            effectHelp = extracted.help;
+        } else if (/\/\*\s*ZGEHelp\s*:/.test(sourceWithoutHelp)) throw new Error('Effect help module is not loaded. Reload the converter.');
+        if (typeof VisualBuffers !== 'undefined') visualContainer = VisualBuffers.parse(sourceWithoutHelp);
         else if (/ZGEContainer/.test(inputCodeElement.value)) throw new Error('Visual buffer module is not loaded. Reload the converter.');
     } catch (error) {
         document.getElementById('outputCode').value = '';
@@ -226,7 +237,7 @@ document.getElementById('convertButton').addEventListener('click', async functio
     }
     const rawInputCode = visualContainer
         ? visualContainer.common + '\n' + visualContainer.image.code
-        : inputCodeElement.value;
+        : sourceWithoutHelp;
     const commentMappings = IChannelMapping.resolveIChannelMappings(rawInputCode, TextOverlay);
     const textOverlay = commentMappings.textOverlay;
     if (textOverlay) {
@@ -276,6 +287,7 @@ document.getElementById('convertButton').addEventListener('click', async functio
         const parsed = {
             plainTags: [],
             listItems: undefined,
+            listTag: undefined,
         };
 
         if (!tagsRaw) {
@@ -284,13 +296,14 @@ document.getElementById('convertButton').addEventListener('click', async functio
 
         let remaining = tagsRaw.trim();
 
-        // Supports: @list: "Triangle", "Square", "Circle"
-        const listPattern = /(?:^|\s)list:\s*((?:"[^"]*"\s*(?:,\s*"[^"]*"\s*)*))/i;
+        // Keep each list's encoding: @list uses index/count; @list1000 uses index/1000.
+        const listPattern = /(?:^|\s)@?(list1000|list):\s*((?:"[^"]*"\s*(?:,\s*"[^"]*"\s*)*))/i;
         const listMatch = remaining.match(listPattern);
         if (listMatch) {
-            const quotedItems = Array.from(listMatch[1].matchAll(/"([^"]*)"/g)).map((m) => m[1]);
+            const quotedItems = Array.from(listMatch[2].matchAll(/"([^"]*)"/g)).map((m) => m[1]);
             if (quotedItems.length > 0) {
                 parsed.listItems = quotedItems;
+                parsed.listTag = listMatch[1].toLowerCase();
             }
 
             const listMatchStart = listMatch.index ?? 0;
@@ -340,6 +353,7 @@ document.getElementById('convertButton').addEventListener('click', async functio
                 tagsRaw: tagsRaw,
                 tags: parsedTags.plainTags,
                 listItems: parsedTags.listItems,
+                listTag: parsedTags.listTag,
             });
             lineIsZGEVar = true; // This line is a ZGE var, so don't add to userShaderBody
         }
@@ -969,7 +983,7 @@ document.getElementById('convertButton').addEventListener('click', async functio
             let tagsString = "";
             if (param.listItems && param.listItems.length > 0) {
                 const listItemsLiteral = param.listItems.map(item => `"${item}"`).join(', ');
-                tagsString += ` @list: ${listItemsLiteral}`;
+                tagsString += ` @${param.listTag || 'list'}: ${listItemsLiteral}`;
             }
             if (param.tags && param.tags.length > 0) {
                 tagsString += ' ' + param.tags.map(tag => '@' + tag).join(' ');
@@ -997,6 +1011,9 @@ document.getElementById('convertButton').addEventListener('click', async functio
         // Preserve the established parameter editor/encoding, then add visual passes.
         if (visualContainer) templateXMLText = VisualBuffers.inject(templateXMLText, visualContainer, ZGEvars);
         templateXMLText = Tempo.inject(templateXMLText);
+        if (typeof MidiInput !== 'undefined') templateXMLText = MidiInput.inject(templateXMLText, pako);
+        else if (/ZGEMidi|\bMidiNoteVelocity\s*\(/.test(rawInputCode)) throw new Error('MIDI module is not loaded. Reload the converter.');
+        if (effectHelp !== null) templateXMLText = EffectHelp.inject(templateXMLText, effectHelp);
 
         // Final output assignment
         finalOutputCode = templateXMLText;
