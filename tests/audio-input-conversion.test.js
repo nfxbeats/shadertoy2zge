@@ -37,6 +37,7 @@ function converter() {
         setTimeout() { return 1; }, clearTimeout() {},
         fetch: async filename => ({ ok: true, text: async () => fs.readFileSync(path.join(__dirname, '..', filename), 'utf8').replace(/\r\n/g, '\n') }),
     });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'api.js'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'script.js'), 'utf8'), context);
     return elements;
 }

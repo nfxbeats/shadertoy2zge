@@ -11,6 +11,9 @@ ZGameEditor provides a built-in language for creating games, visualizations and 
 
 There is an [Online Converter](https://nfxbeats.github.io/shadertoy2zge/) that is usable right now without the need to copy this repository code for immediate conversions.
 
+Other web apps can use the same conversion engine through the static
+[JavaScript API](API.md), including an ES module entry point for GitHub Pages.
+
 ## What it does currently
 - Adds user provided Shadertoy code into the appropriate spot in a template.
 - Ensures texture calls are replaced with ZGE's texture2D.

@@ -269,3 +269,9 @@ if (${name}Capture > 0.5 && ${name}Bins > 0) {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { analyzeAudioMarkers, buildAudioBufferUpdateCode, validateAudioBufferParameters, buildAudioHistoryResources };
 }
+
+// Also expose helpers when loaded through the browser ES-module entry point.
+if (typeof module === 'undefined' || !module.exports) {
+    Object.assign(globalThis, { analyzeAudioMarkers, buildAudioBufferUpdateCode,
+        validateAudioBufferParameters, buildAudioHistoryResources });
+}
