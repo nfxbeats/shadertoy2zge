@@ -46,6 +46,12 @@ async function run() {
     assert.match(selected.project, /Bitmap Name="iChannel1" Width="512" Height="512"/);
     assert.match(selected.project, /VariableName="iChannel2" ValueArrayRef="SpecBandArray"/);
     assert.match(selected.project, /VariableName="iChannel3" ValueArrayRef="AudioArray"/);
+    for (const template of api.templates) {
+        const pcmSource = source.replace('// Author: NFX', '// Author: NFX\n// iChannel0: PCM');
+        const pcm = await api.convert({ source: pcmSource, template, templateXML: fs.readFileSync(`templates/${template}.zgeproj`, 'utf8'), channels: { iChannel0: 'bitmap1' } });
+        assert.match(pcm.project, /VariableName="iChannel0" ValueArrayRef="AudioArray"/);
+        assert.doesNotMatch(pcm.project, /MaterialTexture Name="iChannel0" Texture="Bitmap1"/);
+    }
 
     // Concurrent conversions must not share metadata, settings or diagnostics.
     const [first, second] = await Promise.all([

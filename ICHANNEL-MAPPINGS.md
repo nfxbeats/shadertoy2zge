@@ -16,9 +16,10 @@ Include only the mappings the shader needs. Each line selects the source for tha
 | `Feedback` | `Feedback` | The layer's feedback/composited scene texture |
 | `ImageSrc` | `ImageSrc`, `Image Src`, `Image Source` | The layer's Image Src selection (`Bitmap1`) |
 | `FFT` | `FFT`, `AudioFFT`, `Audio Spectrum`, `Audio Spectrum (FFT)` | The host spectrum array (`SpecBandArray`), red component at `y = 0.0` |
+| `PCM` | `PCM`, `Waveform`, `AudioArray`, `Audio Waveform`, `Waveform / PCM`, `AudioArray (Waveform / PCM)` | The host signed, interleaved stereo waveform (`AudioArray`), red component at `y = 0.0` |
 | `Text` | `Text`, `Text Render`, `TextOverlay` | A transparent text render target generated before the shader |
 
-Spaces, underscores, and hyphens within source names are interchangeable. Trailing notes are allowed after a second `//`, for example `// iChannel0: Feedback // background`. Channel names must be `iChannel0` through `iChannel3`. Directives embedded in `/* ... */` documentation or following GLSL code on the same line are ignored.
+Spaces, underscores, hyphens, parentheses and slashes within source names are ignored. Trailing notes are allowed after a second `//`, for example `// iChannel0: Feedback // background`. Channel names must be `iChannel0` through `iChannel3`. Directives embedded in `/* ... */` documentation or following GLSL code on the same line are ignored.
 
 ## Automatic selection and validation
 
@@ -63,9 +64,9 @@ When a shader uses external inputs, declare each required iChannel source using 
 // iChannel3: Text
 ```
 
-Include only the lines actually needed. Use this conventional channel layout unless I explicitly request another assignment. Supported source names are Feedback, ImageSrc (also Image Src), FFT, and Text. Do not redeclare the supplied iChannel uniforms.
+Include only the lines actually needed. Use this conventional channel layout unless I explicitly request another assignment. Supported source names are Feedback, ImageSrc (also Image Src), FFT, PCM (also Waveform), and Text. Use a PCM mapping on the actual waveform channel when waveform input is required; do not add it to FFT-only shaders. Do not redeclare the supplied iChannel uniforms.
 
-Feedback selects the layer's feedback scene. ImageSrc selects its Image Src dropdown. FFT selects current spectrum data; preserve the existing AudioFFT/AudioBuffer analysis rules and read FFT through those helpers. Text selects the generated text texture; preserve the existing ZGETextOverlay and text-positioning rules. Mapping comments alone do not request extra parameters or audio processing.
+Feedback selects the layer's feedback scene. ImageSrc selects its Image Src dropdown. PCM selects signed host AudioArray data at y=0.0; the directive does not decode Shadertoy waveforms, mix/resample stereo, or provide waveform history. Use separate PCM and FFT channels for mixed shaders when available. FFT selects current spectrum data; preserve the existing AudioFFT/AudioBuffer analysis rules and read FFT through those helpers. Text selects the generated text texture; preserve the existing ZGETextOverlay and text-positioning rules. Mapping comments alone do not request extra parameters or audio processing.
 
 Declare each channel once, with at most one Feedback channel and one Text channel. If a ZGETextOverlay directive is present, its output must match the Text mapping. Preserve its other options. A Text mapping without that directive creates the default renderer (value=none, format="{line}", position=scene). If GLSL places/scales/rotates text, use the documented position=shader and TextOverlayUV contract instead.
 ````

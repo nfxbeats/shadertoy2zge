@@ -18,7 +18,7 @@ const aliases = parseIChannelMappings('// ichannel2: image source');
 assert.equal(aliases.assignments.get(2), 'bitmap1');
 
 const invalid = parseIChannelMappings('// iChannel0: Camera');
-assert.match(invalid.errors[0], /use Feedback, ImageSrc.*FFT, or Text/);
+assert.match(invalid.errors[0], /use Feedback, ImageSrc.*FFT, PCM, or Text/);
 
 const duplicate = parseIChannelMappings('// iChannel1: Feedback\n// iChannel1: Image Src');
 assert.match(duplicate.errors[0], /assigned more than once/);
@@ -34,6 +34,13 @@ for (const alias of ['ImageSrc', 'IMAGE SRC', 'image_source', 'image-source']) {
 for (const alias of ['FFT', 'AudioFFT', 'Audio Spectrum', 'Audio Spectrum (FFT)']) {
     assert.equal(parseIChannelMappings(`// iChannel2: ${alias}`).assignments.get(2), 'audio_spectrum');
 }
+for (const alias of ['PCM', 'Waveform', 'AudioArray', 'Audio Waveform', 'Waveform / PCM', 'AudioArray (Waveform / PCM)', 'audio_waveform', 'waveform-pcm']) {
+    const pcm = parseIChannelMappings(`// iChannel1: ${alias} // signed waveform`);
+    assert.equal(pcm.assignments.get(1), 'audio_waveform'); assert.deepEqual(pcm.errors, []);
+}
+assert.equal(sourceLabel('audio_waveform'), 'PCM');
+assert.equal(parseIChannelMappings('/*\n// iChannel1: PCM\n*/').assignments.size, 0);
+assert.match(parseIChannelMappings('// iChannel1: PCM\n// iChannel1: FFT').errors[0], /assigned more than once/);
 for (const alias of ['Text', 'Text Render', 'TextOverlay']) {
     assert.equal(parseIChannelMappings(`// iChannel3: ${alias}`).assignments.get(3), 'text_overlay');
 }
@@ -93,6 +100,15 @@ async function run() {
         assert.match(xml, /#define iChannel3 tex3/);
         assert.match(xml, /<RenderTarget Name="TextOverlayRenderTarget"/);
         assert.doesNotMatch(xml, /Parameters\[undefined\]/);
+        const pcm = await convert(shader('// iChannel2: PCM'));
+        assert.ok(pcm.length > 0);
+        assert.equal(e.get('ichannel2Source').value, 'audio_waveform');
+        assert.equal(e.get('ichannel2Source').disabled, true);
+        assert.match(pcm, /VariableName="iChannel2" ValueArrayRef="AudioArray"/);
+        assert.match(pcm, /VariableName="AudioFFTSampler" ValueArrayRef="SpecBandArray"/);
+        const mixed = await convert(shader('// iChannel1: Waveform\n// iChannel2: FFT'), false);
+        assert.match(mixed, /VariableName="iChannel1" ValueArrayRef="AudioArray"/);
+        assert.match(mixed, /VariableName="iChannel2" ValueArrayRef="SpecBandArray"/);
         const customized = await convert(shader(all + '\n// ZGETextOverlay: output=iChannel3 value=timer size=.3'));
         assert.ok(customized.length > 0);
         assert.match(customized, /TextOverlayValue\+=App.DeltaTime/);

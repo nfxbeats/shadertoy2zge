@@ -375,7 +375,8 @@ The generated project declares an array named `SpecBandArray`. FL Studio populat
 
 ## Raw waveform / PCM input
 
-Choose **AudioArray (Waveform / PCM)** in an iChannel Source dropdown to bind
+Use a standalone `// iChannelN: PCM` mapping (preferred; `Waveform` is an alias),
+or choose **AudioArray (Waveform / PCM)** in an unassigned iChannel Source dropdown to bind
 FL Studio's host-populated `AudioArray` directly to that shader channel. This
 can be selected for `iChannel2` when a waveform shader is needed instead of the
 usual FFT input. Both converter pages offer the same source options.

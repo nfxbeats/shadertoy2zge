@@ -3,14 +3,16 @@
         feedback: 'Feedback',
         bitmap1: 'Image Src',
         audio_spectrum: 'FFT',
+        audio_waveform: 'PCM',
         text_overlay: 'Text',
     });
 
     function normalizeSource(value) {
-        const normalized = value.trim().toLowerCase().replace(/[\s_()-]+/g, '');
+        const normalized = value.trim().toLowerCase().replace(/[\s_()\/-]+/g, '');
         if (normalized === 'feedback') return 'feedback';
         if (normalized === 'imagesrc' || normalized === 'imagesource') return 'bitmap1';
         if (['fft', 'audiofft', 'audiospectrum', 'audiospectrumfft'].includes(normalized)) return 'audio_spectrum';
+        if (['pcm', 'waveform', 'audioarray', 'audiowaveform', 'waveformpcm', 'audioarraywaveformpcm'].includes(normalized)) return 'audio_waveform';
         if (['text', 'textrender', 'textoverlay'].includes(normalized)) return 'text_overlay';
         return null;
     }
@@ -40,7 +42,7 @@
             const value = match[2].split('//')[0].trim();
             const selectedSource = normalizeSource(value);
             if (!selectedSource) {
-                errors.push(`Invalid iChannel${channel} source "${value}" on line ${lineIndex + 1}; use Feedback, ImageSrc (Image Src), FFT, or Text.`);
+                errors.push(`Invalid iChannel${channel} source "${value}" on line ${lineIndex + 1}; use Feedback, ImageSrc (Image Src), FFT, PCM, or Text.`);
                 return;
             }
             if (assignments.has(channel)) {

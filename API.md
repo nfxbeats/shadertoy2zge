@@ -118,8 +118,10 @@ FFT and waveform sources remain separate. Selecting PCM does not adapt a
 ShaderToy two-row audio texture, decode waveform values, mix/resample stereo,
 or redirect the recognized FFT helpers. Make the target-specific helper and
 channel adaptations described in [AUDIO.md](AUDIO.md) before exporting mixed
-audio shaders. `// iChannelN: PCM` and `// iChannelN: Waveform` are not supported
-mapping directives; select `audio_waveform` through the API option instead.
+audio shaders. `// iChannelN: PCM` (preferred) and `// iChannelN: Waveform` now
+select and lock `audio_waveform`, overriding a conflicting channels option just
+like FFT mappings. The API option itself remains `audio_waveform`; it does not
+accept comment aliases as option values.
 
 ### Result
 
